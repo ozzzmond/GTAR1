@@ -454,7 +454,7 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_GTAR1_DEMO': JSON.stringify(gtar1IsDemo ? '1' : ''),
       'import.meta.env.VITE_ONLINE_PROVIDERS_DISABLED': JSON.stringify(gtar1OnlineProvidersDisabled ? '1' : ''),
       __GTAR_STAGE_CAST2_ENABLED__: JSON.stringify(isStageCast2Dev),
-      __GTAR_SETLIST_AUTO_FOLLOW_DEV__: JSON.stringify(!isProd && (isDev || isPreview)),
+      __GTAR_SETLIST_AUTO_FOLLOW_DEV__: JSON.stringify(true),
       __GTAR_PROD_VERSION__: JSON.stringify(releaseIdentity?.version ?? gtar1Release.version),
       __GTAR_PREVIEW_IDENTITY__: JSON.stringify(previewIdentity),
       __GTAR_DEV_VERSION__: JSON.stringify(

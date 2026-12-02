@@ -23,6 +23,7 @@ export type ExtensionState = 'absent' | 'disabled' | 'unavailable' | 'starting' 
 // Ephemeral panel data/actions; never persisted or connected to core state.
 export interface ExtensionPanel {
   qr?: { label: string; src: string }
+  qrScan?: { onText(text: string): string | void }
   inputs?: readonly { label: string; value: string; maxLength: number; change(value: string): void; submit?(): void }[]
   fields: readonly { label: string; value: string }[]
   actions: readonly { label: string; disabled?: boolean; run(): void }[]
@@ -55,6 +56,7 @@ export interface StageSyncPosition {
   readonly lineIndex: number; readonly scrollFraction: number
   readonly autoscroll: Readonly<{ on: boolean; speed: number }>
   readonly setlist: Readonly<{ id: string | null; index: number; count: number }>
+  readonly activeLineIds?: readonly number[]
 }
 export interface StageSongEvent extends StageSyncPosition {
   readonly songId: string | number | null; readonly contentHash: string; readonly displayTitle: string

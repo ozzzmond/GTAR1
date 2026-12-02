@@ -771,22 +771,43 @@ export const StageView: React.FC<StageViewProps> = ({
   // Broadcast scroll position to Stage Cast teleprompter & BandSync when HOST.
   // Also keeps the sub-pixel accumulator in sync after a user manually drags
   // the scroll position (e.g. touch-scroll during autoscroll pause).
+  const liveLyricActiveLineIds = useMemo(() => {
+    if (!liveLyrics.confirmed || liveLyrics.activeLineIds.size === 0) return undefined
+    return [...liveLyrics.activeLineIds].filter(id => Number.isSafeInteger(id) && id >= 0 && id <= 2047).sort((a, b) => a - b)
+  }, [liveLyrics.confirmed, liveLyrics.activeLineIds])
   const publishBandPosition = useCallback((lineIndex: number, scrollFraction: number) => {
     if (!bandSyncEnabled || !bandLeader) return
     const count = isInSetlistMode && activeSetlistId !== null ? activeSetlistSongs.length : 0
     bandHost.publishBandPosition({ lineIndex, scrollFraction: Math.min(1, Math.max(0, scrollFraction)),
       autoscroll: { on: isAutoScrolling, speed: scrollSpeed },
-      setlist: { id: count ? String(activeSetlistId) : null, index: count ? Math.min(count - 1, Math.max(0, activeSetlistSongIndex)) : 0, count } })
-  }, [bandHost, bandSyncEnabled, bandLeader, isInSetlistMode, activeSetlistId, activeSetlistSongs.length, activeSetlistSongIndex, isAutoScrolling, scrollSpeed])
+      setlist: { id: count ? String(activeSetlistId) : null, index: count ? Math.min(count - 1, Math.max(0, activeSetlistSongIndex)) : 0, count },
+      ...(liveLyricActiveLineIds ? { activeLineIds: liveLyricActiveLineIds } : {}) })
+  }, [bandHost, bandSyncEnabled, bandLeader, isInSetlistMode, activeSetlistId, activeSetlistSongs.length, activeSetlistSongIndex, isAutoScrolling, scrollSpeed, liveLyricActiveLineIds])
   const bandLineIndex = useRef(0)
   const bandSongId = useRef(song.id)
   useEffect(() => {
     if (!bandSyncEnabled || !bandLeader) return
-    if (bandSongId.current !== song.id) { bandLineIndex.current = 0; bandSongId.current = song.id }
+    const songChanged = bandSongId.current !== song.id
+    if (songChanged) { bandLineIndex.current = 0; bandSongId.current = song.id }
     const viewport = scrollContainerRef.current
     const max = viewport ? viewport.scrollHeight - viewport.clientHeight : 0
-    publishBandPosition(bandLineIndex.current, max > 0 && viewport ? viewport.scrollTop / max : 0)
+    publishBandPosition(bandLineIndex.current, !songChanged && max > 0 && viewport ? viewport.scrollTop / max : 0)
   }, [publishBandPosition, song.id, bandSyncEnabled, bandLeader])
+  const liveLyricLineIndex = useMemo(() => {
+    if (!liveLyrics.confirmed) return null
+    if (liveLyrics.section) return liveLyrics.section.lineId
+    if (liveLyrics.scrollRange?.length) return liveLyrics.scrollRange[0]
+    if (liveLyrics.activeLineIds.size > 0) return Math.min(...liveLyrics.activeLineIds)
+    return null
+  }, [liveLyrics.confirmed, liveLyrics.section, liveLyrics.scrollRange, liveLyrics.activeLineIds])
+  useEffect(() => {
+    if (!bandSyncEnabled || !bandLeader || bandRemote || liveLyricLineIndex === null) return
+    if (!Number.isSafeInteger(liveLyricLineIndex) || liveLyricLineIndex < 0 || liveLyricLineIndex > 2047) return
+    bandLineIndex.current = liveLyricLineIndex
+    const viewport = scrollContainerRef.current
+    const max = viewport ? viewport.scrollHeight - viewport.clientHeight : 0
+    publishBandPosition(liveLyricLineIndex, max > 0 && viewport ? viewport.scrollTop / max : 0)
+  }, [bandSyncEnabled, bandLeader, bandRemote, liveLyricLineIndex, liveLyrics.slideKey, publishBandPosition])
   useEffect(() => {
     if (!liveScroll.paused || !liveLyrics.confirmed || liveLyrics.automaticMode || isAutoScrolling || !liveLyrics.scrollRange) return
     const timer = setTimeout(liveScroll.controller.resume, LIVE_SCROLL_AUTO_RESUME_MS)
@@ -835,10 +856,7 @@ export const StageView: React.FC<StageViewProps> = ({
       accumulatedScrollRef.current = target.scrollTop
     }
 
-    // Keep local section/scroll bookkeeping, but never echo ProPresenter-owned movement.
-    if (isLiveLyricScroll) return
-
-    // Mirror to Stage Cast teleprompter screen in real time with active line/section anchor
+    // Mirror to Band Sync members (including ProPresenter-driven movement) and Stage Cast (manual only).
     let activeLineIndex = 0
     const lineElements = Array.from(target.querySelectorAll<HTMLElement>('[data-stage-line="true"]'))
     const containerTop = target.getBoundingClientRect().top
@@ -856,6 +874,8 @@ export const StageView: React.FC<StageViewProps> = ({
       bandLineIndex.current = activeLineIndex
       publishBandPosition(activeLineIndex, fraction)
     }
+    // Keep local section/scroll bookkeeping and Band Sync relay, but never echo ProPresenter-owned movement to Stage Cast.
+    if (isLiveLyricScroll) return
     stageCast.broadcastScroll(target.scrollTop, fraction, activeLineIndex)
 
   }
