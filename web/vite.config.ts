@@ -404,6 +404,10 @@ export default defineConfig(({ mode }) => {
     ? { GTAR_BUILD_MODE: mode }
     : { ...process.env, GTAR_BUILD_MODE: mode })
   const isProd = process.env.CF_PAGES_BRANCH === 'main' || Boolean(releaseIdentity)
+  // #689/#716: Cloud Backup ships in every build (switch default off). Each deployment reaches only
+  // its own Worker through its Pages binding; unbound deployments answer DISABLED. GTAR1 Demo is
+  // excluded in cloudBackupSettings.ts. VITE_CLOUD_BACKUP=false removes it from a build.
+  const isCloudBackupBuild = process.env.VITE_CLOUD_BACKUP !== 'false'
   const isStageCast2Enabled = process.env.VITE_STAGE_CAST2 === 'false'
     ? false
     : (isProd || isDev || Boolean(devIdentity) || process.env.CF_PAGES_BRANCH === 'dev' || process.env.VITE_STAGE_CAST2 === 'true')
@@ -457,6 +461,7 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_GTAR1_RELEASE': JSON.stringify('1'),
       'import.meta.env.VITE_ONLINE_PROVIDERS_DISABLED': JSON.stringify(gtar1OnlineProvidersDisabled ? '1' : ''),
       __GTAR_STAGE_CAST2_ENABLED__: JSON.stringify(!gtar1IsDemo && !(process.env.CF_PAGES === '1' && process.env.CF_PAGES_BRANCH !== 'main') && isStageCast2Enabled),
+      __GTAR_CLOUD_BACKUP_BUILD__: JSON.stringify(isCloudBackupBuild),
       __GTAR_SETLIST_AUTO_FOLLOW_DEV__: JSON.stringify(true),
       __GTAR_PROD_VERSION__: JSON.stringify(releaseIdentity?.version ?? gtar1Release.version),
       __GTAR_PREVIEW_IDENTITY__: JSON.stringify(previewIdentity),
@@ -538,7 +543,8 @@ export default defineConfig(({ mode }) => {
           ],
           navigateFallback: '/index.html',
           // /cdn-cgi/ is Cloudflare (Access sign-in); it must reach the network, not cached index.html.
-          navigateFallbackDenylist: [/^\/api\//, /^\/cdn-cgi\//],
+          // #689: Cloud Backup gateway answers JSON; never replace it with the app shell.
+          navigateFallbackDenylist: [/^\/api\//, /^\/cdn-cgi\//, /^\/cloudbackup-api\//],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,

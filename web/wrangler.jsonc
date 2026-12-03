@@ -23,6 +23,10 @@
         {
           "binding": "BANDSYNC_WORKER",
           "service": "gtar1-band-sync-prod"
+        },
+        {
+          "binding": "CLOUDBACKUP_WORKER",
+          "service": "gtar1-cloud-backup-prod"
         }
       ],
       "compatibility_flags": [
