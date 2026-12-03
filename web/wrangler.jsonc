@@ -39,7 +39,18 @@
           "migrations_dir": "migrations"
         }
       ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "CAST2_HUB",
+            "class_name": "StageCast2Hub",
+            "script_name": "gtar1-stage-cast2-prod"
+          }
+        ]
+      },
       "vars": {
+        "CAST2_MODE": "reviewed-v1",
+        "CAST2_ORIGIN": "https://gtar1.pages.dev",
         "UG_PROXY_MODE": "enabled"
       }
     },
@@ -60,7 +71,6 @@
       ],
       "vars": {
         "VITE_GOOGLE_CLIENT_ID": "895835718654-8bru1vdlj2otgq5dk46h76nilqagg421.apps.googleusercontent.com",
-        "CAST2_MODE": "reviewed-v1",
         "UG_PROXY_MODE": "disabled"
       }
     }

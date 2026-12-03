@@ -1,6 +1,6 @@
 export type { FollowSnapshot } from '../contract'
 import { CONTRACT_VERSION } from '../contract'
-import type { ExtensionContext, FollowObservation, FollowSnapshot, ExtensionPanel, ExtensionSettings, ExtensionState, HostEnv, RegistryEntry } from '../contract'
+import type { ExtensionContext, FollowObservation, PresentationCheckData, FollowSnapshot, ExtensionPanel, ExtensionSettings, ExtensionState, HostEnv, RegistryEntry } from '../contract'
 import { extensionStorageKey, normalizeSettings, readExtension, validSetting } from './settings'
 import type { ExtensionStorage } from './settings'
 import { activateBandSyncController } from './bandSyncController'
@@ -20,6 +20,18 @@ interface Runtime {
   controller?: AbortController
   dispose?: () => void
   listeners: Set<() => void>
+}
+function validCheckData(value: PresentationCheckData): boolean {
+  let slides = 0
+  return typeof value.presentationUuid === 'string' && typeof value.title === 'string' && Array.isArray(value.groups) && value.groups.length <= 200 &&
+    value.groups.every((group: PresentationCheckData['groups'][number]) => typeof group?.name === 'string' && group.name.length <= 200 && Array.isArray(group.slides) &&
+      group.slides.every((slide: PresentationCheckData['groups'][number]['slides'][number]) => typeof slide?.text === 'string' && slide.text.length <= 4000 && typeof slide.enabled === 'boolean' && ++slides <= 1000))
+}
+function validStructure(value: NonNullable<FollowObservation['structure']>): boolean {
+  let slides = 0
+  return typeof value.presentationUuid === 'string' && Array.isArray(value.groups) && value.groups.length > 0 && value.groups.length <= 200 &&
+    value.groups.every((group: { name: string; slides: readonly string[] }) => typeof group?.name === 'string' && group.name.length <= 200 && Array.isArray(group.slides) &&
+      group.slides.every((text: string) => typeof text === 'string' && text.length <= 4000 && ++slides <= 1000))
 }
 export class ExtensionHost {
   private bandListeners = new Set<() => void>()
@@ -104,6 +116,8 @@ export class ExtensionHost {
   private sourceIdentityRevision: number | undefined
   private currentSlideRead: ((signal: AbortSignal) => Promise<void>) | undefined
   requestCurrentSlideRead = (signal: AbortSignal) => this.currentSlideRead?.(signal) ?? Promise.resolve()
+  private presentationCheck: ((signal: AbortSignal) => Promise<PresentationCheckData | null>) | undefined
+  requestPresentationCheck = (signal: AbortSignal): Promise<PresentationCheckData | null> => this.presentationCheck?.(signal) ?? Promise.resolve(null)
   private followRefresh: (() => void) | undefined
   requestFollowRefresh = () => { this.followRefresh?.() }
   getFollowSnapshot = () => this.followSnapshot
@@ -123,6 +137,10 @@ export class ExtensionHost {
       session: this.followSession, connection: this.followConnection, identityRevision: this.identityRevision, live: value.live,
       presentation: value.presentation ? Object.freeze({ uuid: value.presentation.uuid, title: value.presentation.title, slideIndex: value.presentation.slideIndex }) : null,
       current: value.current ? Object.freeze({ uuid: value.current.uuid, text: value.current.text }) : null,
+      ...(value.structure && validStructure(value.structure) ? { structure: Object.freeze({
+        presentationUuid: value.structure.presentationUuid,
+        groups: Object.freeze(value.structure.groups.map(group => Object.freeze({ name: group.name, slides: Object.freeze([...group.slides]) }))),
+      }) } : {}),
     }) : null
     for (const listener of this.followListeners) listener()
   }
@@ -180,7 +198,7 @@ export class ExtensionHost {
   private stop(runtime: Runtime) {
     runtime.generation++
     if (runtime.entry.manifest.id === 'band-sync') { this.bandRevision++; this.bandStage = null; this.bandJoin = null; this.setBandLeader(false); this.bandGate.clear(); this.applyBandRemote(null) }
-    if (runtime.entry.manifest.id === 'propresenter-follower') { this.followRefresh = undefined; this.currentSlideRead = undefined; this.publishFollow(null) }
+    if (runtime.entry.manifest.id === 'propresenter-follower') { this.followRefresh = undefined; this.currentSlideRead = undefined; this.presentationCheck = undefined; this.publishFollow(null) }
     runtime.controller?.abort()
     runtime.controller = undefined
     const dispose = runtime.dispose
@@ -259,6 +277,12 @@ export class ExtensionHost {
         log: message => { if (current()) this.logSink(this.redact(runtime, message) ?? '') },
         ...(entry.manifest.id === 'propresenter-follower' ? {
           setCurrentSlideRead: (read: (signal: AbortSignal) => Promise<void>) => { if (current()) this.currentSlideRead = signal => current() && !signal.aborted ? read(signal) : Promise.resolve() },
+          setPresentationCheck: (read: (signal: AbortSignal) => Promise<PresentationCheckData | null>) => {
+            if (current()) this.presentationCheck = async signal => {
+              const data = current() && !signal.aborted ? await read(signal) : null
+              return data && validCheckData(data) && current() && !signal.aborted ? data : null
+            }
+          },
           setFollowRefresh: (refresh: () => void) => { if (current()) this.followRefresh = () => { if (current()) refresh() } },
           publishFollowSnapshot: (snapshot: FollowObservation) => {
             if (current()) this.publishFollow(snapshot)
@@ -348,3 +372,4 @@ export class ExtensionHost {
     this.followListeners.clear()
   }
 }
+export type { PresentationCheckData }

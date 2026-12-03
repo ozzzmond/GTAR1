@@ -1,7 +1,7 @@
 {
   "name": "web",
   "private": true,
-  "version": "1.0.12",
+  "version": "1.0.14",
   "type": "module",
   "scripts": {
     "test": "node scripts/run-tests.cjs fast",
@@ -50,7 +50,8 @@
   "overrides": {
     "sharp": "0.35.5",
     "miniflare": {
-      "sharp": "0.35.5"
+      "sharp": "0.35.5",
+      "ws": "^8.23.1"
     },
     "minimatch": "^11.0.8",
     "workbox-build": {

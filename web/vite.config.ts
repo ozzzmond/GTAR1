@@ -17,8 +17,8 @@ const resolveReleaseIdentity = (_root: string, env: Record<string, string | unde
 const gtar1IsDemo = process.env.CF_PAGES_BRANCH === 'demo'
 const gtar1OnlineProvidersDisabled = process.env.CF_PAGES_BRANCH !== 'main'
 type Gtar1DevIdentity = { tag?: string; version?: string; tagStatus?: string; shortSha?: string; deploymentId?: string } | null
-const resolveDevIdentity: (...args: unknown[]) => Gtar1DevIdentity = () => null
-const getCommittedDevVersion: (...args: unknown[]) => string = () => gtar1Release.version
+const resolveDevIdentity = (..._args: unknown[]): Gtar1DevIdentity => { void _args; return null }
+const getCommittedDevVersion = (..._args: unknown[]): string => { void _args; return gtar1Release.version }
 
 import {
   parseSearchResults,
@@ -404,7 +404,9 @@ export default defineConfig(({ mode }) => {
     ? { GTAR_BUILD_MODE: mode }
     : { ...process.env, GTAR_BUILD_MODE: mode })
   const isProd = process.env.CF_PAGES_BRANCH === 'main' || Boolean(releaseIdentity)
-  const isStageCast2Dev = !isProd && (isDev || Boolean(devIdentity) || process.env.CF_PAGES_BRANCH === 'dev' || process.env.VITE_STAGE_CAST2 === 'true')
+  const isStageCast2Enabled = process.env.VITE_STAGE_CAST2 === 'false'
+    ? false
+    : (isProd || isDev || Boolean(devIdentity) || process.env.CF_PAGES_BRANCH === 'dev' || process.env.VITE_STAGE_CAST2 === 'true')
 
   // PWA manifest icon sets
   const devIcons = [
@@ -452,8 +454,9 @@ export default defineConfig(({ mode }) => {
     define: {
       'import.meta.env.VITE_APP_ENV': JSON.stringify(appEnv),
       'import.meta.env.VITE_GTAR1_DEMO': JSON.stringify(gtar1IsDemo ? '1' : ''),
+      'import.meta.env.VITE_GTAR1_RELEASE': JSON.stringify('1'),
       'import.meta.env.VITE_ONLINE_PROVIDERS_DISABLED': JSON.stringify(gtar1OnlineProvidersDisabled ? '1' : ''),
-      __GTAR_STAGE_CAST2_ENABLED__: JSON.stringify(isStageCast2Dev),
+      __GTAR_STAGE_CAST2_ENABLED__: JSON.stringify(!gtar1IsDemo && !(process.env.CF_PAGES === '1' && process.env.CF_PAGES_BRANCH !== 'main') && isStageCast2Enabled),
       __GTAR_SETLIST_AUTO_FOLLOW_DEV__: JSON.stringify(true),
       __GTAR_PROD_VERSION__: JSON.stringify(releaseIdentity?.version ?? gtar1Release.version),
       __GTAR_PREVIEW_IDENTITY__: JSON.stringify(previewIdentity),
@@ -495,6 +498,7 @@ export default defineConfig(({ mode }) => {
       },
       VitePWA({
         registerType: 'autoUpdate',
+        useCredentials: isDev,
         devOptions: {
           // Disable dev SW: the fake workbox SW (skipWaiting+clientsClaim) was
           // claiming clients mid-session during Vite HMR, causing remounts,
@@ -516,7 +520,7 @@ export default defineConfig(({ mode }) => {
           'dev-logo.png',
         ],
         manifest: {
-          id: '/',
+          id: isDev ? '/?app=gtar-dev' : '/',
           scope: '/',
           name: isDev ? 'GTAR-Dev Live Stage Companion' : (gtar1IsDemo ? 'GTAR1 Demo' : 'GTAR1 Live Stage Companion'),
           short_name: isDev ? 'GTAR-Dev' : (gtar1IsDemo ? 'GTAR1 Demo' : 'GTAR1'),
@@ -584,7 +588,7 @@ export default defineConfig(({ mode }) => {
         ignored: ['**/.wrangler/**'],
       },
       proxy: {
-        ...(process.env.VITE_CAST2_LOCAL_REVIEW === 'true' || isStageCast2Dev ? {
+        ...(process.env.VITE_CAST2_LOCAL_REVIEW === 'true' || isStageCast2Enabled ? {
           '/cast2-api': {
             target: 'http://127.0.0.1:8789', ws: true,
             rewrite: (path: string) => path.replace(/^\/cast2-api/, ''),
