@@ -1,3 +1,4 @@
+import { writePerformances } from '../utils/performanceHistory'
 import { previewBackupImport, confirmImportAsNew } from '../utils/legacyImport'
 import React, { useRef, useState } from 'react'
 import { FolderOpen, FileText, FolderUp, X, Check, AlertCircle } from 'lucide-react'
@@ -20,6 +21,9 @@ interface ImportDialogModalProps {
   existingSongs?: ActiveSongState[]
   existingSetlists?: WebSetlist[]
 }
+
+// Legacy folder-picker attributes; typed loosely so it compiles with and without them in @types/react.
+const FOLDER_INPUT_ATTRS = { webkitdirectory: 'true', directory: 'true' } as Record<string, string>
 
 export const ImportDialogModal: React.FC<ImportDialogModalProps> = ({
   isOpen,
@@ -140,6 +144,8 @@ export const ImportDialogModal: React.FC<ImportDialogModalProps> = ({
             return
           }
           if (parsed.isValid) {
+            // #734: performance history is only ever added to (union by id).
+            if (parsed.performances?.length) writePerformances(parsed.performances)
             // A. Single Setlist package (.json)
             if (parsed.isSingleSetlist && parsed.setlists.length > 0) {
               const result = onImportSingleSetlist ? onImportSingleSetlist(parsed.setlists[0], parsed.songs as ActiveSongState[])
@@ -255,9 +261,7 @@ export const ImportDialogModal: React.FC<ImportDialogModalProps> = ({
         <input
           ref={folderInputRef}
           type="file"
-          // @ts-expect-error React input types omit the legacy directory attributes.
-          webkitdirectory="true"
-          directory="true"
+          {...FOLDER_INPUT_ATTRS}
           multiple
           onChange={handleFolderChange}
           className="hidden"

@@ -9,7 +9,7 @@ export const GTAR_APP_VERSION = typeof __GTAR_PROD_VERSION__ === 'string'
   ? __GTAR_PROD_VERSION__ : '0.0.0-unversioned';
 declare const __GTAR_DEV_VERSION__: string | null
 export const GTAR_DEV_VERSION = typeof __GTAR_DEV_VERSION__ === 'string'
-  ? __GTAR_DEV_VERSION__ : '1.1.14-dev.1';
+  ? __GTAR_DEV_VERSION__ : '1.1.16-dev.1';
 
 export interface PreviewBuildIdentity {
   tagStatus: 'UNTAGGED'
@@ -79,6 +79,8 @@ export interface WebSetlistSongRef {
   position: number
   title: string
   artist?: string
+  /** #735 Optional note for this entry in this setlist only (max 300 characters). Omitted when empty. */
+  note?: string
 }
 
 /** Legacy input is upgraded at load/import/persist boundaries. */
@@ -89,6 +91,8 @@ export interface WebSetlist {
   catalogSource?: CatalogSetlistLineage
   id: string | number
   name: string
+  /** #735 Optional description of the whole setlist (max 500 characters). Omitted when empty. */
+  description?: string
   createdAt?: number
   isDeleted?: boolean
   songs: WebSetlistSongRef[]
