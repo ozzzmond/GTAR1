@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useState } from 'react'
-import { CloudUpload, Copy, Eye, EyeOff, Fingerprint, Inbox, KeyRound, RotateCcw, Share2 } from 'lucide-react'
+import { CloudUpload, Copy, Eye, EyeOff, ScanSearch, Fingerprint, Inbox, KeyRound, RotateCcw, Share2 } from 'lucide-react'
 import { AppModal, AppModalSection } from './AppModal'
 import { outlinedButton, primaryButton, secondaryButton, tone } from './backupCenterUi'
 import {
@@ -10,6 +10,8 @@ import { readPersistedLibrary } from '../utils/syncJournal'
 import { buildVerifiedBackup, parseBackupJson } from '../utils/jsonBackup'
 import { GTAR_APP_VERSION, GTAR_DEV_VERSION, type ActiveSongState } from '../types/gtar'
 import { isDevEnv } from '../utils/env'
+import { checkCloudBackupStatus, readLocalSnapshot, readLocalToken, type CloudBackupCheckResult } from '../utils/cloudBackupStatus'
+import { LIBRARY_EXTERNAL_EVENT } from '../utils/libraryStore'
 import type { CloudBackupEntry, CloudStatus } from '../utils/cloudStorage/adapter'
 
 // #690 setlist sharing lives in this dialog, so it too loads only with the switch on.
@@ -50,6 +52,24 @@ const message = (error: unknown) => {
   return ERRORS[code] ?? `Cloud Backup failed (${code}).`
 }
 
+const CHECK_TEXT: Record<CloudBackupCheckResult['state'], string> = {
+  MATCHED: 'Matched: the data on this device is the same as the newest cloud backup.',
+  DIFFERENT: 'Different: the data on this device is not the same as the newest cloud backup.',
+  UNVERIFIED: 'Unverified: GTAR could not prove whether they match.',
+  NO_BACKUP: 'No backup: there is no cloud backup for this recovery code yet.',
+}
+const CHECK_REASONS: Record<string, string> = {
+  PENDING_SAVE: 'A save on this device is not finished yet. Try again in a moment.',
+  STALE_TAB: 'This tab is out of date because another tab changed your library. Reload GTAR, then check again.',
+  LOCAL_READ_FAILED: 'Could not read all data on this device.',
+  LOCAL_CHANGED: 'Your data changed while checking. Check again.',
+  CLOUD_READ_FAILED: 'Could not read the cloud. Check your connection and try again.',
+  CLOUD_CHANGED: 'The cloud backup changed while checking. Check again.',
+  CLOUD_BACKUP_UNREADABLE: 'The newest cloud backup could not be opened with this recovery code.',
+  CLOUD_BACKUP_INVALID: 'The newest cloud backup is not a valid GTAR backup.',
+  NOT_COMPARABLE: 'The newest cloud backup is in an older format that cannot be compared safely.',
+}
+
 type Feedback = { type: 'success' | 'error' | 'info'; text: string } | null
 type Tab = 'backup' | 'share' | 'received'
 const TABS: Array<{ id: Tab; label: string; Icon: typeof CloudUpload }> = [
@@ -87,6 +107,8 @@ const CloudBackupDialog: React.FC<CloudBackupDialogProps> = ({ onClose, returnFo
   const [tab, setTab] = useState<Tab>('backup')
   const [showCodeSettings, setShowCodeSettings] = useState(false)
   const [passkeyHash, setPasskeyHash] = useState<string | null>(() => readPasskeyHash())
+  const [checked, setChecked] = useState<{ result: CloudBackupCheckResult; code: string } | null>(null)
+  const [localChanged, setLocalChanged] = useState(false)
   const [passkeyOffered] = useState(() => typeof window !== 'undefined' && !!navigator.credentials && typeof window.PublicKeyCredential === 'function')
 
   // One status request when the dialog opens with the switch on; nothing while off.
@@ -118,6 +140,28 @@ const CloudBackupDialog: React.FC<CloudBackupDialogProps> = ({ onClose, returnFo
       .catch(error => { if (!cancelled) setFeedback({ type: 'error', text: message(error) }) })
     return () => { cancelled = true }
   }, [enabled, status, code, listTick])
+
+  // #794 A result is only about the data, vault and newest cloud backup it saw; any change makes it stale.
+  const check = checked && checked.code === code ? checked.result : null
+  // A result without a compared backup id (early UNVERIFIED) says nothing about the cloud, so it is never judged by the listing.
+  const cloudMoved = !!check && !!backups && (check.state === 'NO_BACKUP' ? backups.length > 0 : check.state !== 'UNVERIFIED' && backups[0]?.id !== check.latestId)
+  const checkStale = !!check && (localChanged || cloudMoved)
+  useEffect(() => {
+    if (!check) return
+    const recheck = () => { try { if (readLocalToken() !== check.token) setLocalChanged(true) } catch { setLocalChanged(true) } }
+    // Another window's save arrives as the library's external-change event, a save in this window as its persisted event.
+    const external = () => setLocalChanged(true)
+    window.addEventListener('storage', recheck)
+    window.addEventListener('focus', recheck)
+    window.addEventListener('gtar-library-persisted', recheck)
+    window.addEventListener(LIBRARY_EXTERNAL_EVENT, external)
+    document.addEventListener('visibilitychange', recheck)
+    return () => {
+      window.removeEventListener('storage', recheck); window.removeEventListener('focus', recheck)
+      window.removeEventListener('gtar-library-persisted', recheck); window.removeEventListener(LIBRARY_EXTERNAL_EVENT, external)
+      document.removeEventListener('visibilitychange', recheck)
+    }
+  }, [check])
 
   const run = async (label: string, task: () => Promise<void>) => {
     if (busy) return
@@ -197,6 +241,25 @@ const CloudBackupDialog: React.FC<CloudBackupDialogProps> = ({ onClose, returnFo
     const c = backup.counts
     setFeedback({ type: 'success', text: `Backed up to the cloud: ${c.songs} songs, ${c.setlists} setlists, ${c.trash} in trash (${kb(sealed.byteLength)}). No file was saved on this device.` })
     setListTick(tick => tick + 1)
+  })
+
+  // #794 Read-only: lists, downloads and decrypts the newest backup in memory. Nothing is uploaded or changed.
+  const handleCheckStatus = () => run('check', async () => {
+    if (!code) return
+    setChecked(null)
+    setLocalChanged(false)
+    const cloud = await loadCloud()
+    const vault = await cloud.deriveVault(code)
+    const result = await checkCloudBackupStatus({
+      readLocal: readLocalSnapshot,
+      // Keep the shown listing in step with what the check saw, so a stale cached listing cannot hide a fresh result.
+      listBackups: async () => { const list = await cloud.adapter.list(vault.id); setBackups(list); return list },
+      readBackup: async id => {
+        const data = await cloud.adapter.download(vault.id, id)
+        return data ? cloud.decryptBackup(vault, data) : null
+      },
+    })
+    setChecked({ result, code })
   })
 
   const handleRestore = (entry: CloudBackupEntry) => run(`restore:${entry.id}`, async () => {
@@ -283,6 +346,24 @@ const CloudBackupDialog: React.FC<CloudBackupDialogProps> = ({ onClose, returnFo
           <CloudUpload className="w-4 h-4" aria-hidden="true" /> {busy === 'backup' ? 'Backing up…' : 'Back up now'}
         </button>
         <p className="text-xs text-app-muted">Encrypted on this device. The newest few backups are kept.</p>
+      </AppModalSection>
+
+      <AppModalSection title="Backup status">
+        <button type="button" data-testid="cloud-backup-check-status" disabled={!!busy} className={secondaryButton} onClick={() => { void handleCheckStatus() }}>
+          <ScanSearch className="w-4 h-4" aria-hidden="true" /> {busy === 'check' ? 'Checking…' : 'Check Backup Status'}
+        </button>
+        {check && !checkStale ? (
+          <div data-testid="cloud-backup-check-result" data-state={check.state} className="space-y-1 text-xs text-app-heading">
+            <p className="font-semibold">{CHECK_TEXT[check.state]}</p>
+            {check.reason && <p className="text-app-muted">{CHECK_REASONS[check.reason]}</p>}
+            {check.latestAt && <p className="text-app-muted">Newest cloud backup: {when(check.latestAt)}</p>}
+            <p className="text-app-muted">Checked {new Date(check.checkedAt).toLocaleString()} for this recovery code{isDevEnv ? ' (DEV)' : ''}.</p>
+          </div>
+        ) : (
+          <p data-testid="cloud-backup-check-hint" className="text-xs text-app-muted">
+            {checkStale ? 'Your data or the cloud changed since the last check. Check again.' : 'Not checked yet. Compares this device with the newest cloud backup. Nothing is uploaded or changed.'}
+          </p>
+        )}
       </AppModalSection>
 
       <AppModalSection title="Restore">
